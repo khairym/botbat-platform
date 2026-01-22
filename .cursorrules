@@ -1,0 +1,486 @@
+# Botbat Platform - Frontend to Backend Integration Rules
+
+## Platform Overview
+
+Botbat is a **multi-tenant CPaaS (Communications Platform as a Service)** platform with:
+- **Backend**: NestJS (TypeScript) with PostgreSQL (Prisma ORM)
+- **Frontend**: React (botbat-console) and Next.js (botbat-cart)
+- **Authentication**: Keycloak with JWT Bearer tokens
+- **Multi-tenancy**: Organization-based isolation
+- **Localization**: English (en) and Arabic (ar) support
+
+## API Contract Standards
+
+### Response Format
+
+**ALL API responses MUST follow this structure:**
+
+```typescript
+interface APIResponse<T> {
+  status: number;      // HTTP status code
+  message: string;     // Localized success/error message
+  data: T;            // Response payload (can be object, array, or null)
+}
+```
+
+**Success Response Examples:**
+- Single resource: `{ status: 200, message: "Data retrieved successfully", data: {...} }`
+- Array: `{ status: 200, message: "Data retrieved successfully", data: [...] }`
+- Empty: `{ status: 200, message: "No data found", data: [] }`
+- Created: `{ status: 201, message: "Resource created successfully", data: {...} }`
+- Updated: `{ status: 200, message: "Resource updated successfully", data: {...} }`
+- Deleted: `{ status: 204, message: "Resource deleted successfully", data: null }`
+
+**Error Response Format:**
+```typescript
+{
+  status: number;           // HTTP error status code
+  message: string;         // Localized error message
+  data: null;              // Always null for errors
+  // Optional error details may be included in message or separate error object
+}
+```
+
+### Pagination Format
+
+**Paginated responses MUST use this structure:**
+
+```typescript
+interface PaginatedResponse<T> {
+  items: T[];              // Array of items
+  total: number;           // Total count of items
+  page: number;            // Current page (1-indexed)
+  limit: number;           // Items per page
+  totalPages: number;      // Total number of pages
+}
+
+// Wrapped in APIResponse:
+{
+  status: 200,
+  message: "Data retrieved successfully",
+  data: {
+    items: [...],
+    total: 100,
+    page: 1,
+    limit: 10,
+    totalPages: 10
+  }
+}
+```
+
+## HTTP Headers Contract
+
+### Required Headers (Frontend → Backend)
+
+**ALL requests MUST include:**
+
+1. **Authorization** (Required for authenticated endpoints)
+   ```
+   Authorization: Bearer <keycloak-jwt-token>
+   ```
+   - Token obtained from Keycloak
+   - Automatically injected by frontend axios interceptor
+   - Backend validates via Keycloak guards
+
+2. **x-organization-id** (Required for multi-tenant endpoints)
+   ```
+   x-organization-id: <organization-uuid>
+   ```
+   - Organization UUID from current user's context
+   - Frontend: Retrieved from `localStorage.getItem("currentOrganization")`
+   - Backend: Extracted by middleware and available in request context
+   - **MUST be included for all organization-scoped operations**
+
+3. **Content-Type** (Required for request bodies)
+   ```
+   Content-Type: application/json
+   ```
+   - Standard for all JSON payloads
+   - Set automatically by axios/fetch
+
+### Optional Headers
+
+4. **Accept-Language** (Recommended)
+   ```
+   Accept-Language: en-US,en;q=0.9,ar;q=0.8
+   ```
+   - Controls response message localization
+   - Supported: `en` (English), `ar` (Arabic)
+   - Default: `en` if not provided
+   - Frontend should set based on user preference
+
+5. **x-request-id** (Optional, auto-generated if missing)
+   ```
+   x-request-id: <uuid>
+   ```
+   - Request tracing identifier
+   - Backend generates UUID if not provided
+   - Returned in response headers for correlation
+
+6. **x-no-cache** (Optional, frontend only)
+   ```
+   x-no-cache: true
+   ```
+   - Disables frontend caching for specific requests
+   - Only affects frontend axios interceptor behavior
+
+### Response Headers (Backend → Frontend)
+
+**Backend MUST return:**
+
+1. **x-request-id** (Always)
+   ```
+   x-request-id: <uuid>
+   ```
+   - Echoes request ID or generated UUID
+   - Used for request tracing and debugging
+
+## Frontend Integration Patterns
+
+### Axios Configuration (botbat-console)
+
+**MUST use the centralized axios instance from `src/core/axios.ts`:**
+
+```typescript
+import api from '@/core/axios';
+
+// All requests automatically include:
+// - Authorization header (from Keycloak token)
+// - x-organization-id header (from localStorage)
+// - Content-Type: application/json
+// - Request deduplication
+// - Response caching (for GET requests)
+// - Error handling with user messages
+```
+
+**Request Examples:**
+```typescript
+// GET request
+const response = await api.get<APIResponse<User>>('/users/123');
+// response.data.data contains the User object
+
+// POST request
+const response = await api.post<APIResponse<Organization>>('/organizations', {
+  name: 'New Org'
+});
+// response.data.data contains the created Organization
+
+// Paginated GET
+const response = await api.get<APIResponse<PaginatedResponse<User>>>('/users', {
+  params: { page: 1, limit: 10 }
+});
+// response.data.data.items contains User[]
+// response.data.data.total, page, limit, totalPages available
+```
+
+### TypeScript Types
+
+**MUST use shared response types:**
+
+```typescript
+// Frontend: src/types/response.type.ts
+interface APIResponse<T> {
+  status: number;
+  message: string;
+  data: T;
+}
+
+// Backend: src/common/types/api-response.types.ts
+// Same interface - keep in sync!
+```
+
+### Error Handling
+
+**Frontend error handling patterns:**
+
+```typescript
+try {
+  const response = await api.get('/endpoint');
+  // Success - response.data follows APIResponse<T> format
+} catch (error) {
+  // Axios interceptor handles:
+  // - 401: Auto-logout and redirect
+  // - 402: Payment required redirect
+  // - 403: Permission denied (with quota error detection)
+  // - 404: Silent (no user message)
+  // - 500+: Generic server error message
+  // - Other: Shows error.response.data.message
+  
+  // Access error details:
+  if (error.response) {
+    const status = error.response.status;
+    const message = error.response.data?.message;
+    // Handle specific error cases
+  }
+}
+```
+
+### Caching Strategy
+
+**Frontend caching rules:**
+
+- **Cacheable**: GET requests to static/slow-changing endpoints
+  - `/organizations` - 30 minutes
+  - `/workflows` - 30 minutes
+  - `/channels` - 30 minutes
+  - `/users` - 30 minutes
+  - `/analytics` - 4 minutes
+
+- **Not cacheable**: 
+  - POST, PUT, PATCH, DELETE requests
+  - Requests with `x-no-cache` header
+  - Requests with `Cache-Control: no-cache` or `no-store`
+
+## Backend Integration Patterns
+
+### Controller Response Format
+
+**Controllers MUST return data directly - interceptor handles formatting:**
+
+```typescript
+@Controller('users')
+export class UsersController {
+  @Get(':id')
+  async getUser(@Param('id') id: string) {
+    // Return data directly - ApiResponseInterceptor formats it
+    return this.usersService.getUser(id);
+  }
+  
+  @Get()
+  async getUsers(@Query() query: PaginationDto) {
+    // Return paginated data - interceptor wraps in APIResponse
+    return this.usersService.getUsers(query);
+  }
+  
+  @Post()
+  async createUser(@Body() dto: CreateUserDto) {
+    // Return created entity - interceptor formats with 201 status
+    return this.usersService.createUser(dto);
+  }
+}
+```
+
+### Exception Handling
+
+**MUST use structured exceptions:**
+
+```typescript
+// Custom exceptions extend BaseApiException
+throw new NotFoundException('User not found');
+throw new BadRequestException('Invalid input', { details: {...} });
+throw new UnauthorizedException('Authentication required');
+throw new ForbiddenException('Insufficient permissions');
+
+// Exception filter automatically formats:
+// - Localizes error messages based on Accept-Language
+// - Includes request ID
+// - Logs with context
+// - Returns: { status, message, data: null }
+```
+
+### Request Context
+
+**Access organization and request metadata:**
+
+```typescript
+@Injectable()
+export class MyService {
+  constructor(
+    @InjectRequestContext() private readonly ctx: RequestContext
+  ) {}
+  
+  // ctx.orgId - Organization ID from x-organization-id header
+  // ctx.requestID - Request ID from x-request-id header
+  // ctx.url - Request URL
+  // ctx.ip - Client IP address
+}
+```
+
+### Validation
+
+**MUST use DTOs with class-validator:**
+
+```typescript
+export class CreateUserDto {
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+  
+  @IsEmail()
+  email: string;
+  
+  @IsOptional()
+  @IsUUID()
+  organizationId?: string; // Usually from header, not body
+}
+
+// ValidationPipe automatically validates and transforms
+// Returns 400 with validation errors if invalid
+```
+
+## Localization
+
+### Message Localization
+
+**All API messages are automatically localized:**
+
+- Backend reads `Accept-Language` header
+- Messages from `src/locales/{locale}/common.json`
+- Supported locales: `en` (default), `ar`
+- Frontend should set `Accept-Language` based on user preference
+
+**Message Keys:**
+- `success.data_retrieved` - "Data retrieved successfully"
+- `success.resource_created` - "Resource created successfully"
+- `success.resource_updated` - "Resource updated successfully"
+- `success.resource_deleted` - "Resource deleted successfully"
+- `success.operation_completed` - "Operation completed successfully"
+- `success.no_data_found` - "No data found"
+
+## Authentication & Authorization
+
+### Keycloak Integration
+
+**Authentication flow:**
+1. Frontend obtains JWT token from Keycloak
+2. Token included in `Authorization: Bearer <token>` header
+3. Backend validates token via Keycloak guards
+4. Token contains user info, roles, and capabilities
+
+**Authorization:**
+- **Resource-based**: `@Resource('workflow')` + `@Scopes(['view', 'create'])`
+- **Role-based**: `@Roles(['admin', 'user'])`
+- **Capability-based**: Custom roles like `workflow-view`, `campaign-create`
+
+**Organization Context:**
+- `x-organization-id` header required for multi-tenant operations
+- Backend validates user has access to organization
+- Organization-scoped guards enforce isolation
+
+## API Endpoint Conventions
+
+### RESTful Patterns
+
+**MUST follow REST conventions:**
+
+```
+GET    /resources           # List resources (paginated)
+GET    /resources/:id      # Get single resource
+POST   /resources           # Create resource
+PUT    /resources/:id      # Update resource (full)
+PATCH  /resources/:id      # Update resource (partial)
+DELETE /resources/:id      # Delete resource
+```
+
+### Query Parameters
+
+**Standard pagination:**
+```
+GET /users?page=1&limit=10&sort=name&order=asc
+```
+
+**Standard filtering:**
+```
+GET /users?status=active&role=admin
+```
+
+### Status Codes
+
+**MUST use appropriate HTTP status codes:**
+
+- `200 OK` - Successful GET, PUT, PATCH
+- `201 Created` - Successful POST (resource created)
+- `204 No Content` - Successful DELETE
+- `202 Accepted` - Request accepted for async processing
+- `400 Bad Request` - Validation errors, invalid input
+- `401 Unauthorized` - Missing or invalid authentication
+- `402 Payment Required` - Subscription/payment required
+- `403 Forbidden` - Insufficient permissions
+- `404 Not Found` - Resource not found
+- `409 Conflict` - Resource conflict (e.g., duplicate)
+- `422 Unprocessable Entity` - Business logic validation errors
+- `429 Too Many Requests` - Rate limit exceeded
+- `500 Internal Server Error` - Server errors
+- `503 Service Unavailable` - Service temporarily unavailable
+
+## Constraints & Best Practices
+
+### DO
+
+✅ **Always** use the centralized axios instance in frontend
+✅ **Always** include `x-organization-id` for multi-tenant operations
+✅ **Always** return data directly from controllers (let interceptor format)
+✅ **Always** use TypeScript types for request/response contracts
+✅ **Always** handle errors gracefully with user-friendly messages
+✅ **Always** validate input with DTOs and class-validator
+✅ **Always** use appropriate HTTP status codes
+✅ **Always** support localization via `Accept-Language` header
+✅ **Always** log errors with request context (request ID, org ID, etc.)
+✅ **Always** use pagination for list endpoints
+
+### DON'T
+
+❌ **Never** manually format API responses in controllers (use interceptor)
+❌ **Never** bypass the axios interceptor for authenticated requests
+❌ **Never** expose sensitive error details in production
+❌ **Never** skip organization ID validation for multi-tenant endpoints
+❌ **Never** use inconsistent response formats
+❌ **Never** hardcode error messages (use localization)
+❌ **Never** return raw database errors to frontend
+❌ **Never** skip request ID tracking
+❌ **Never** use non-standard HTTP status codes
+❌ **Never** create endpoints without proper authentication/authorization
+
+### Security
+
+🔒 **Authentication**: All endpoints require valid Keycloak JWT token (except public endpoints)
+🔒 **Authorization**: Use guards to enforce resource/role-based access control
+🔒 **Multi-tenancy**: Always validate organization access and scope data
+🔒 **Input Validation**: Validate and sanitize all user input
+🔒 **Error Handling**: Don't expose internal errors or stack traces in production
+🔒 **Rate Limiting**: Global rate limit of 100 requests/minute per IP (configurable per endpoint)
+
+### Performance
+
+⚡ **Caching**: Frontend caches GET requests to static endpoints (30 min TTL)
+⚡ **Request Deduplication**: Frontend prevents duplicate concurrent requests
+⚡ **Pagination**: Always paginate large datasets (default limit: 10-50 items)
+⚡ **Database**: Use Prisma query optimization (select only needed fields, proper indexes)
+
+## Testing
+
+### Frontend Testing
+
+- Mock axios instance for unit tests
+- Test error handling scenarios (401, 403, 500, etc.)
+- Verify headers are correctly set
+- Test caching behavior
+
+### Backend Testing
+
+- Test controllers return correct data format
+- Verify interceptor formats responses correctly
+- Test exception filters return proper error format
+- Verify localization works for different languages
+- Test organization isolation and validation
+
+## Documentation
+
+- **API Documentation**: Swagger UI at `/api` endpoint
+- **Response Format**: See `botbat-apis/docs/API_RESPONSE_FORMAT.md`
+- **Localization**: See `botbat-apis/docs/LOCALIZATION_GUIDE.md`
+- **Keycloak Auth**: See `botbat-apis/docs/KEYCLOAK_AUTHORIZATION_SYSTEM.md`
+
+## Versioning
+
+- Current API version: **v1** (implicit)
+- Future versions: Use URL versioning `/api/v2/...` when needed
+- Breaking changes: Require new version endpoint
+- Deprecation: Announce 6 months before removal
+
+---
+
+**Last Updated**: 2024
+**Platform**: Botbat CPaaS
+**Maintainers**: Platform Team
+
