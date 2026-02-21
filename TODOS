@@ -1,0 +1,19 @@
+/speckit.specify refactor the create campaign wizard to have every step in seperate file so the code is maintenable . ?
+
+
+Make sure we are listing / quering cdp for contacts/profiles in a proper manner in the create campaign wizard.
+
+Stop sending campaigns one,
+lets plan to sync the campaign that we created in the platform is synced to unomi although the contacts that user upload as an audience into the profiles with their attributes synced from the csv or the sheet we have .
+
+AI Implementations
+
+Email Template editor .
+
+Markdown Documentation
+
+
+Labels
+Consent
+Profile attribute
+Difinition

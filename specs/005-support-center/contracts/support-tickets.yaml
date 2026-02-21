@@ -1,0 +1,478 @@
+openapi: 3.0.3
+info:
+  title: Botbat Support Tickets API
+  description: API endpoints for customer support ticket management
+  version: 1.0.0
+
+servers:
+  - url: /api/v1
+    description: API v1
+
+tags:
+  - name: Support Tickets
+    description: Customer support ticket operations
+  - name: Ticket Messages
+    description: Messages within support tickets
+  - name: Ticket Followers
+    description: Ticket follow/unfollow operations
+
+paths:
+  /support/tickets:
+    get:
+      tags: [Support Tickets]
+      summary: List my support tickets
+      description: Returns all support tickets for the current user's organization. Requires super-admin, admin, or developer role.
+      operationId: listMyTickets
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/TicketStatus'
+        - name: category
+          in: query
+          schema:
+            $ref: '#/components/schemas/TicketCategory'
+        - name: priority
+          in: query
+          schema:
+            $ref: '#/components/schemas/TicketPriority'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [createdAt, updatedAt, priority, status]
+            default: createdAt
+        - name: sortOrder
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: List of tickets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketListResponse'
+        '403':
+          description: Forbidden - insufficient role
+
+    post:
+      tags: [Support Tickets]
+      summary: Create a support ticket
+      description: Submit a new support ticket. Requires super-admin, admin, or developer role.
+      operationId: createTicket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTicketRequest'
+      responses:
+        '201':
+          description: Ticket created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '400':
+          description: Validation error
+        '403':
+          description: Forbidden - insufficient role
+
+  /support/tickets/{ticketId}:
+    get:
+      tags: [Support Tickets]
+      summary: Get ticket details
+      description: Returns full ticket details including messages and history
+      operationId: getTicket
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      responses:
+        '200':
+          description: Ticket details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        '404':
+          description: Ticket not found
+        '403':
+          description: Forbidden
+
+  /support/tickets/{ticketId}/messages:
+    get:
+      tags: [Ticket Messages]
+      summary: List ticket messages
+      operationId: listTicketMessages
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: List of messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageListResponse'
+
+    post:
+      tags: [Ticket Messages]
+      summary: Add a message to ticket
+      description: Customer adds a reply to their ticket
+      operationId: addTicketMessage
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMessageRequest'
+      responses:
+        '201':
+          description: Message added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          description: Validation error
+        '403':
+          description: Ticket is closed
+
+  /support/tickets/{ticketId}/attachments/request-upload:
+    post:
+      tags: [Support Tickets]
+      summary: Request presigned URL for attachment upload
+      operationId: requestAttachmentUpload
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttachmentUploadRequest'
+      responses:
+        '200':
+          description: Presigned URL for upload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentUploadResponse'
+        '400':
+          description: Invalid file type or size
+        '403':
+          description: Attachment limit exceeded
+
+  /support/tickets/{ticketId}/followers:
+    post:
+      tags: [Ticket Followers]
+      summary: Follow a ticket
+      description: Start receiving notifications for this ticket
+      operationId: followTicket
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      responses:
+        '200':
+          description: Now following ticket
+        '409':
+          description: Already following
+
+    delete:
+      tags: [Ticket Followers]
+      summary: Unfollow a ticket
+      operationId: unfollowTicket
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      responses:
+        '200':
+          description: Unfollowed ticket
+        '404':
+          description: Not following this ticket
+
+components:
+  parameters:
+    ticketId:
+      name: ticketId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Ticket ID or ticket number (e.g., BST-000001)
+
+  schemas:
+    TicketStatus:
+      type: string
+      enum: [OPEN, IN_PROGRESS, PENDING_CUSTOMER, RESOLVED, CLOSED, MERGED]
+
+    TicketPriority:
+      type: string
+      enum: [LOW, MEDIUM, HIGH, URGENT, CRITICAL]
+
+    TicketCategory:
+      type: string
+      enum:
+        - BILLING_PAYMENTS
+        - TECHNICAL_ISSUE
+        - BUG_REPORT
+        - FEATURE_REQUEST
+        - ACCOUNT_ACCESS
+        - INTEGRATION_HELP
+        - API_DEVELOPER
+        - GENERAL_INQUIRY
+        - PERFORMANCE_ISSUES
+        - SECURITY_CONCERN
+        - DATA_PRIVACY
+        - ONBOARDING_HELP
+        - TRAINING_REQUEST
+        - COMPLIANCE
+        - FEEDBACK
+
+    CreateTicketRequest:
+      type: object
+      required: [subject, description, category]
+      properties:
+        subject:
+          type: string
+          minLength: 5
+          maxLength: 255
+        description:
+          type: string
+          minLength: 10
+          maxLength: 10000
+        category:
+          $ref: '#/components/schemas/TicketCategory'
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+          default: MEDIUM
+        conversationId:
+          type: string
+          description: Optional link to existing conversation
+
+    Ticket:
+      type: object
+      properties:
+        id:
+          type: string
+        ticketNumber:
+          type: string
+          example: BST-000001
+        subject:
+          type: string
+        description:
+          type: string
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+        category:
+          $ref: '#/components/schemas/TicketCategory'
+        organizationId:
+          type: string
+        submitterId:
+          type: string
+        assignedAgentId:
+          type: string
+          nullable: true
+        conversationId:
+          type: string
+          nullable: true
+        isFollowing:
+          type: boolean
+        messageCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        firstResponseAt:
+          type: string
+          format: date-time
+          nullable: true
+        resolvedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    TicketDetail:
+      allOf:
+        - $ref: '#/components/schemas/Ticket'
+        - type: object
+          properties:
+            messages:
+              type: array
+              items:
+                $ref: '#/components/schemas/Message'
+            history:
+              type: array
+              items:
+                $ref: '#/components/schemas/HistoryEntry'
+            organization:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+            submitter:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                email:
+                  type: string
+
+    TicketListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ticket'
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+        totalPages:
+          type: integer
+
+    CreateMessageRequest:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 50000
+        attachmentIds:
+          type: array
+          items:
+            type: string
+          maxItems: 5
+
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+        content:
+          type: string
+        isFromAgent:
+          type: boolean
+        authorId:
+          type: string
+        authorName:
+          type: string
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+        createdAt:
+          type: string
+          format: date-time
+
+    MessageListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    Attachment:
+      type: object
+      properties:
+        id:
+          type: string
+        filename:
+          type: string
+        originalFilename:
+          type: string
+        contentType:
+          type: string
+        size:
+          type: integer
+        downloadUrl:
+          type: string
+          format: uri
+
+    AttachmentUploadRequest:
+      type: object
+      required: [filename, contentType, size]
+      properties:
+        filename:
+          type: string
+        contentType:
+          type: string
+        size:
+          type: integer
+          maximum: 10485760  # 10MB
+
+    AttachmentUploadResponse:
+      type: object
+      properties:
+        attachmentId:
+          type: string
+        uploadUrl:
+          type: string
+          format: uri
+        expiresAt:
+          type: string
+          format: date-time
+
+    HistoryEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        action:
+          type: string
+        actorId:
+          type: string
+        actorName:
+          type: string
+        actorType:
+          type: string
+          enum: [customer, agent]
+        oldValue:
+          type: object
+        newValue:
+          type: object
+        createdAt:
+          type: string
+          format: date-time

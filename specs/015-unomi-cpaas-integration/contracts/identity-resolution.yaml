@@ -1,0 +1,147 @@
+# Identity Resolution API Contracts
+# Internal service for matching CPaaS contacts to Unomi profiles
+
+# ============================================================
+# NestJS Service: IdentityResolutionService
+# Module: botbat-apis/src/modules/cdp/cdp-identity/
+# ============================================================
+
+service:
+  name: IdentityResolutionService
+  module: cdp-identity
+  location: botbat-apis/src/modules/cdp/cdp-identity/
+
+  methods:
+    resolveContacts:
+      description: "Batch resolve campaign contacts to Unomi profiles"
+      input:
+        contacts:
+          type: array
+          items:
+            type: ContactIdentifier
+          maxSize: 1000
+        organizationId:
+          type: string
+          required: true
+        createMissing:
+          type: boolean
+          default: true
+          description: "Create new profiles for unmatched contacts"
+      output:
+        type: array
+        items:
+          type: ResolvedContact
+      behavior:
+        - "Query Unomi profiles/search with OR condition on phone, email, whatsappId"
+        - "Match contacts to profiles using identifier priority: phone > email > whatsappId"
+        - "If createMissing=true, create new Unomi profiles for unmatched contacts"
+        - "Cache resolved mappings in Redis (TTL: 1 hour)"
+        - "Return array of ResolvedContact with profileId and consent state"
+
+    resolveProfile:
+      description: "Resolve a single contact to a Unomi profile"
+      input:
+        identifier:
+          type: ContactIdentifier
+        organizationId:
+          type: string
+          required: true
+      output:
+        type: ResolvedContact | null
+      behavior:
+        - "Check Redis cache first"
+        - "If miss, query Unomi by identifier"
+        - "Cache result"
+
+    mergeProfiles:
+      description: "Merge two profiles identified as the same person"
+      input:
+        survivingProfileId:
+          type: string
+          required: true
+        mergedProfileId:
+          type: string
+          required: true
+        organizationId:
+          type: string
+          required: true
+      output:
+        type: MergeResult
+      behavior:
+        - "Read both profiles from Unomi"
+        - "Merge properties (most recent wins, alternates stored)"
+        - "Move events from merged profile to surviving profile"
+        - "Update surviving profile with merged data"
+        - "Mark merged profile with mergedWith reference"
+        - "Invalidate cache entries for both profiles"
+
+# ============================================================
+# Data Types
+# ============================================================
+
+types:
+  ContactIdentifier:
+    properties:
+      contactId: { type: string, required: true, description: "CPaaS contact ID" }
+      phone: { type: string, format: E.164 }
+      email: { type: string, format: email }
+      whatsappId: { type: string }
+      firstName: { type: string }
+      lastName: { type: string }
+      customFields: { type: object }
+
+  ResolvedContact:
+    properties:
+      contactId: { type: string, required: true, description: "Original CPaaS contact ID" }
+      profileId: { type: string, required: true, description: "Unomi profile ID" }
+      isNew: { type: boolean, description: "True if profile was just created" }
+      consent:
+        type: object
+        description: "Consent state for quick access during campaign execution"
+        properties:
+          whatsapp: { type: ConsentChannelState }
+          email: { type: ConsentChannelState }
+          sms: { type: ConsentChannelState }
+          push: { type: ConsentChannelState }
+
+  ConsentChannelState:
+    properties:
+      marketing: { type: string, enum: [GRANTED, DENIED, REVOKED, null] }
+      transactional: { type: string, enum: [GRANTED, DENIED, REVOKED, null] }
+      support: { type: string, enum: [GRANTED, DENIED, REVOKED, null] }
+
+  MergeResult:
+    properties:
+      survivingProfileId: { type: string }
+      mergedProfileId: { type: string }
+      propertiesMerged: { type: number }
+      eventsMoved: { type: number }
+      conflictsResolved:
+        type: array
+        items:
+          type: object
+          properties:
+            property: { type: string }
+            kept: { type: any }
+            discarded: { type: any }
+            reason: { type: string, enum: [most_recent, surviving_profile] }
+
+# ============================================================
+# Redis Cache Patterns
+# ============================================================
+
+cache:
+  identity_lookup:
+    key_pattern: "cdp:identity:{organizationId}:{identifierType}:{identifierValue}"
+    value: "profileId"
+    ttl: 3600  # 1 hour
+    examples:
+      - key: "cdp:identity:org-123:phone:+971501234567"
+        value: "profile-456"
+      - key: "cdp:identity:org-123:email:user@example.com"
+        value: "profile-456"
+
+  consent_cache:
+    key_pattern: "cdp:consent:{organizationId}:{profileId}"
+    value: "JSON consent object"
+    ttl: 300  # 5 minutes (short TTL for consent freshness)

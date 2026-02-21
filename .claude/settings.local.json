@@ -8,7 +8,28 @@
       "Bash(xargs kill:*)",
       "Bash(grep:*)",
       "Bash(npx prisma migrate dev:*)",
-      "Bash(git log:*)"
+      "Bash(git log:*)",
+      "Bash(git fetch:*)",
+      "Bash(npx prisma generate:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npx prisma format:*)",
+      "mcp__acp__Bash",
+      "mcp__acp__Write",
+      "mcp__acp__Edit",
+      "WebFetch(domain:tanstack.com)",
+      "WebFetch(domain:clerk.com)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:)",
+      "WebFetch(domain:apexcharts.com)",
+      "WebFetch(domain:mvnrepository.com)",
+      "WebFetch(domain:central.sonatype.com)",
+      "WebFetch(domain:camel.apache.org)",
+      "WebFetch(domain:unomi.apache.org)",
+      "WebFetch(domain:deepwiki.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "WebFetch(domain:docusaurus.io)",
+      "WebFetch(domain:www.npmjs.com)",
+      "WebFetch(domain:botbat.io)"
     ]
   }
 }

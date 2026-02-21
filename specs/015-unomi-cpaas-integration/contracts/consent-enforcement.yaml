@@ -1,0 +1,187 @@
+# Consent Enforcement API Contracts
+# Service for checking and enforcing consent before campaign sends
+
+# ============================================================
+# NestJS Service: ConsentEnforcementService
+# Module: botbat-apis/src/modules/cdp/cdp-consent/
+# ============================================================
+
+service:
+  name: ConsentEnforcementService
+  module: cdp-consent
+  location: botbat-apis/src/modules/cdp/cdp-consent/
+
+  methods:
+    checkConsent:
+      description: "Check if a profile has consent for a specific channel and purpose"
+      input:
+        profileId:
+          type: string
+          required: true
+        channel:
+          type: string
+          required: true
+          enum: [whatsapp, email, sms, push]
+        purpose:
+          type: string
+          required: true
+          enum: [marketing, transactional, support]
+        organizationId:
+          type: string
+          required: true
+      output:
+        type: ConsentCheckResult
+      behavior:
+        - "Read profile consent from Unomi (or cache)"
+        - "Check consent for specific channel+purpose"
+        - "If no explicit consent, apply organization default policy"
+        - "Return allow/deny with reason"
+
+    filterByConsent:
+      description: "Bulk filter resolved contacts by consent for campaign execution"
+      input:
+        contacts:
+          type: array
+          items:
+            type: ResolvedContact
+          description: "Contacts with consent state from identity resolution"
+        channel:
+          type: string
+          required: true
+          enum: [whatsapp, email, sms, push]
+        purpose:
+          type: string
+          required: true
+          enum: [marketing, transactional, support]
+        organizationId:
+          type: string
+          required: true
+      output:
+        type: ConsentFilterResult
+      behavior:
+        - "For each contact, check consent.{channel}.{purpose}"
+        - "If GRANTED → include"
+        - "If DENIED or REVOKED → exclude with reason"
+        - "If null → apply organization default policy"
+        - "Return allowed and excluded lists with reasons"
+
+    getOrganizationPolicy:
+      description: "Get the default consent policy for an organization"
+      input:
+        organizationId:
+          type: string
+          required: true
+      output:
+        type: OrganizationConsentPolicy
+      behavior:
+        - "Read from PostgreSQL"
+        - "Cache in Redis (TTL: 1 hour)"
+        - "If no policy exists, return system default (opt-out)"
+
+    updateOrganizationPolicy:
+      description: "Update the default consent policy for an organization"
+      input:
+        organizationId:
+          type: string
+          required: true
+        policy:
+          type: OrganizationConsentPolicyInput
+      output:
+        type: OrganizationConsentPolicy
+      behavior:
+        - "Validate policy structure"
+        - "Upsert in PostgreSQL"
+        - "Invalidate Redis cache"
+
+# ============================================================
+# REST API Endpoints (exposed via controller)
+# ============================================================
+
+endpoints:
+  - method: POST
+    path: /api/v1/consent/check
+    description: "Check consent for a single profile"
+    request:
+      body:
+        profileId: { type: string, required: true }
+        channel: { type: string, required: true }
+        purpose: { type: string, required: true }
+    response:
+      200:
+        type: ConsentCheckResult
+
+  - method: GET
+    path: /api/v1/consent/policy
+    description: "Get organization consent policy"
+    headers:
+      x-organization-id: { type: string, required: true }
+    response:
+      200:
+        type: OrganizationConsentPolicy
+
+  - method: PUT
+    path: /api/v1/consent/policy
+    description: "Update organization consent policy"
+    headers:
+      x-organization-id: { type: string, required: true }
+    request:
+      body:
+        type: OrganizationConsentPolicyInput
+    response:
+      200:
+        type: OrganizationConsentPolicy
+
+# ============================================================
+# Data Types
+# ============================================================
+
+types:
+  ConsentCheckResult:
+    properties:
+      allowed: { type: boolean, required: true }
+      reason: { type: string, enum: [consent_granted, consent_denied, consent_revoked, default_policy_opt_in, default_policy_opt_out] }
+      profileId: { type: string }
+      channel: { type: string }
+      purpose: { type: string }
+      consentStatus: { type: string, enum: [GRANTED, DENIED, REVOKED, null], description: "Actual consent value from profile" }
+      policyApplied: { type: boolean, description: "True if default policy was used (no explicit consent)" }
+
+  ConsentFilterResult:
+    properties:
+      allowed:
+        type: array
+        items: { type: ResolvedContact }
+      excluded:
+        type: array
+        items:
+          type: object
+          properties:
+            contact: { type: ResolvedContact }
+            reason: { type: string }
+            consentStatus: { type: string }
+      totalAllowed: { type: number }
+      totalExcluded: { type: number }
+      policyAppliedCount: { type: number, description: "Contacts where default policy was used" }
+
+  OrganizationConsentPolicy:
+    properties:
+      id: { type: string }
+      organizationId: { type: string }
+      defaultPolicy: { type: string, enum: [opt-in, opt-out] }
+      channels:
+        type: object
+        description: "Per-channel, per-purpose overrides"
+        additionalProperties:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [opt-in, opt-out]
+      createdAt: { type: string, format: iso8601 }
+      updatedAt: { type: string, format: iso8601 }
+
+  OrganizationConsentPolicyInput:
+    properties:
+      defaultPolicy: { type: string, required: true, enum: [opt-in, opt-out] }
+      channels:
+        type: object
+        description: "Optional per-channel overrides"
