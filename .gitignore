@@ -1,3 +1,6 @@
 
 # RDS Auth Token
 .rds-auth-token
+
+# Git worktrees
+.worktrees/
