@@ -1,0 +1,46 @@
+version: "3.8"
+
+services:
+  botbat-camel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: botbat-camel
+    ports:
+      - "8085:8085"
+    environment:
+      # RabbitMQ — existing container on botbat-apis_default network
+      RABBITMQ_HOST: botbat-apis-rabbitmq-1
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: admin
+      RABBITMQ_PASSWORD: admin
+      RABBITMQ_VHOST: /
+      # PostgreSQL — existing container on botbat-apis_keycloak-network
+      DATABASE_URL: jdbc:postgresql://postgres:5432/botbat
+      DATABASE_USERNAME: keycloak
+      DATABASE_PASSWORD: password
+      # Redis — existing container on botbat-apis_default network
+      REDIS_URL: redis://:yourpassword@botbat-apis-redis-1:6379
+      REDIS_HOST: botbat-apis-redis-1
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: yourpassword
+      # Unomi
+      UNOMI_BASE_URL: http://host.docker.internal:8181/cxs/
+      UNOMI_USERNAME: karaf
+      UNOMI_PASSWORD: karaf
+    healthcheck:
+      test:
+        ["CMD-SHELL", "curl -f http://localhost:8085/q/health/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    networks:
+      - botbat-apis_default
+      - botbat-apis_keycloak-network
+
+networks:
+  botbat-apis_default:
+    external: true
+  botbat-apis_keycloak-network:
+    external: true

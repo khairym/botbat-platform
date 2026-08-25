@@ -1,0 +1,223 @@
+# Event Ingestion API Contracts
+# Internal service contracts for CPaaS → Unomi event flow
+
+# ============================================================
+# RabbitMQ Message Contract: Camel-cdp-pipeline queue
+# Producer: botbat-apis (campaign, conversation, workflow modules)
+# Consumer: botbat-camel CdpPipelineRoute
+# ============================================================
+
+rabbitmq:
+  queue: Camel-cdp-pipeline
+  exchange: ""
+  routingKey: Camel-cdp-pipeline
+
+  message_schema:
+    type: CdpPipelineMessage
+    properties:
+      action:
+        type: string
+        enum: [event-track, profile-enrich, segment-evaluate]
+        required: true
+      payload:
+        type: object
+        required: true
+        properties:
+          event:
+            description: "For action=event-track"
+            type: object
+            properties:
+              eventType:
+                type: string
+                required: true
+                examples:
+                  - campaign.sent
+                  - campaign.delivered
+                  - campaign.read
+                  - campaign.failed
+                  - campaign.bounced
+                  - message.received
+                  - conversation.started
+                  - conversation.escalated
+                  - conversation.resolved
+                  - flow.step.completed
+                  - flow.error
+                  - consent.updated
+                  - inbox.handoff_to_agent
+              scope:
+                type: string
+                required: true
+                description: "organizationId"
+              profileId:
+                type: string
+                description: "Unomi profile ID if already resolved"
+              sessionId:
+                type: string
+              contactIdentifiers:
+                type: object
+                description: "Used for identity resolution if profileId is unknown"
+                properties:
+                  phone:
+                    type: string
+                    format: E.164
+                  email:
+                    type: string
+                    format: email
+                  whatsappId:
+                    type: string
+              source:
+                type: object
+                required: true
+                properties:
+                  itemId: { type: string }
+                  itemType: { type: string, enum: [site, campaign, conversation, flow] }
+                  scope: { type: string }
+              target:
+                type: object
+                required: true
+                properties:
+                  itemId: { type: string }
+                  itemType: { type: string, enum: [campaign, message, flow, conversation] }
+                  scope: { type: string }
+              properties:
+                type: object
+                description: "Event-specific properties"
+          profileUpdate:
+            description: "For action=profile-enrich"
+            type: object
+            properties:
+              profileId: { type: string, required: true }
+              scope: { type: string, required: true }
+              properties: { type: object }
+      metadata:
+        type: object
+        required: true
+        properties:
+          timestamp: { type: string, format: iso8601 }
+          source: { type: string, enum: [campaign-module, conversation-module, workflow-module, consent-module] }
+          correlationId: { type: string, format: uuid }
+          organizationId: { type: string, format: uuid }
+
+# ============================================================
+# Event Type Definitions
+# Standardized event schemas for each CPaaS event type
+# ============================================================
+
+event_types:
+  campaign.sent:
+    description: "Campaign message sent to channel provider"
+    properties:
+      campaignId: { type: string, required: true }
+      templateId: { type: string }
+      messageId: { type: string, required: true }
+      channel: { type: string, required: true, enum: [whatsapp, email, sms] }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  campaign.delivered:
+    description: "Campaign message delivered to recipient"
+    properties:
+      campaignId: { type: string, required: true }
+      templateId: { type: string }
+      messageId: { type: string, required: true }
+      channel: { type: string, required: true }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  campaign.read:
+    description: "Campaign message read by recipient"
+    properties:
+      campaignId: { type: string, required: true }
+      templateId: { type: string }
+      messageId: { type: string, required: true }
+      channel: { type: string, required: true }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  campaign.failed:
+    description: "Campaign message failed to send"
+    properties:
+      campaignId: { type: string, required: true }
+      templateId: { type: string }
+      messageId: { type: string, required: true }
+      channel: { type: string, required: true }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+      errorCode: { type: string }
+      errorMessage: { type: string }
+
+  campaign.bounced:
+    description: "Campaign message bounced"
+    properties:
+      campaignId: { type: string, required: true }
+      templateId: { type: string }
+      messageId: { type: string, required: true }
+      channel: { type: string, required: true }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+      bounceReason: { type: string, required: true }
+
+  message.received:
+    description: "Inbound message received from contact"
+    properties:
+      channel: { type: string, required: true }
+      messageType: { type: string, enum: [text, image, audio, video, document, location] }
+      conversationId: { type: string }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  conversation.started:
+    description: "New conversation initiated"
+    properties:
+      conversationId: { type: string, required: true }
+      channel: { type: string, required: true }
+      source: { type: string, enum: [inbound, campaign, flow] }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  conversation.escalated:
+    description: "Conversation escalated from bot to human agent"
+    properties:
+      conversationId: { type: string, required: true }
+      reason: { type: string }
+      agentId: { type: string }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  conversation.resolved:
+    description: "Conversation resolved/closed"
+    properties:
+      conversationId: { type: string, required: true }
+      resolution: { type: string, enum: [resolved, abandoned, timeout] }
+      duration: { type: number, description: "Duration in milliseconds" }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  flow.step.completed:
+    description: "Workflow step completed"
+    properties:
+      flowId: { type: string, required: true }
+      stepId: { type: string, required: true }
+      outcome: { type: string }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  flow.error:
+    description: "Workflow step error"
+    properties:
+      flowId: { type: string, required: true }
+      stepId: { type: string, required: true }
+      errorType: { type: string }
+      errorMessage: { type: string }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }
+
+  consent.updated:
+    description: "Contact consent status changed"
+    properties:
+      channel: { type: string, required: true, enum: [whatsapp, email, sms, push] }
+      purpose: { type: string, required: true, enum: [marketing, transactional, support] }
+      previousStatus: { type: string, enum: [GRANTED, DENIED, REVOKED, null] }
+      newStatus: { type: string, required: true, enum: [GRANTED, DENIED, REVOKED] }
+      contactId: { type: string, required: true }
+      tenantId: { type: string, required: true }

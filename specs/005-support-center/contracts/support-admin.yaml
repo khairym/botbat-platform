@@ -1,0 +1,1070 @@
+openapi: 3.0.3
+info:
+  title: Botbat Support Admin API
+  description: API endpoints for support team administration (botbat-ops)
+  version: 1.0.0
+
+servers:
+  - url: /api/v1/admin
+    description: Admin API v1
+
+tags:
+  - name: Admin Tickets
+    description: Ticket management for support agents
+  - name: Admin Notes
+    description: Internal notes on tickets
+  - name: Admin Articles
+    description: Knowledge base article management
+  - name: Admin Categories
+    description: Category management
+  - name: Support Analytics
+    description: Support performance metrics
+
+paths:
+  # ==================== TICKET MANAGEMENT ====================
+  /support/tickets:
+    get:
+      tags: [Admin Tickets]
+      summary: List all tickets (admin)
+      description: Returns all tickets across all organizations
+      operationId: adminListTickets
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/TicketStatus'
+        - name: category
+          in: query
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/TicketCategory'
+        - name: priority
+          in: query
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/TicketPriority'
+        - name: organizationId
+          in: query
+          schema:
+            type: string
+        - name: assignedAgentId
+          in: query
+          schema:
+            type: string
+        - name: unassigned
+          in: query
+          schema:
+            type: boolean
+        - name: fromDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: search
+          in: query
+          schema:
+            type: string
+          description: Search in subject and description
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [createdAt, updatedAt, priority, status, organization]
+            default: createdAt
+        - name: sortOrder
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: List of tickets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTicketListResponse'
+
+  /support/tickets/{ticketId}:
+    get:
+      tags: [Admin Tickets]
+      summary: Get ticket details (admin)
+      description: Returns full ticket details with customer and organization info
+      operationId: adminGetTicket
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      responses:
+        '200':
+          description: Ticket details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTicketDetail'
+        '404':
+          description: Ticket not found
+
+    patch:
+      tags: [Admin Tickets]
+      summary: Update ticket
+      description: Update ticket status, priority, category, or assignment
+      operationId: adminUpdateTicket
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminUpdateTicketRequest'
+      responses:
+        '200':
+          description: Ticket updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTicketDetail'
+        '400':
+          description: Invalid status transition
+
+  /support/tickets/{ticketId}/respond:
+    post:
+      tags: [Admin Tickets]
+      summary: Respond to ticket
+      description: Add agent response to ticket (visible to customer)
+      operationId: adminRespondToTicket
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminResponseRequest'
+      responses:
+        '201':
+          description: Response added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+
+  /support/tickets/{ticketId}/assign:
+    post:
+      tags: [Admin Tickets]
+      summary: Assign ticket
+      description: Assign ticket to an agent
+      operationId: adminAssignTicket
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignTicketRequest'
+      responses:
+        '200':
+          description: Ticket assigned
+
+  /support/tickets/{ticketId}/merge:
+    post:
+      tags: [Admin Tickets]
+      summary: Merge tickets
+      description: Merge this ticket into another ticket
+      operationId: adminMergeTicket
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetTicketId]
+              properties:
+                targetTicketId:
+                  type: string
+      responses:
+        '200':
+          description: Ticket merged
+
+  # ==================== INTERNAL NOTES ====================
+  /support/tickets/{ticketId}/notes:
+    get:
+      tags: [Admin Notes]
+      summary: List internal notes
+      operationId: adminListNotes
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      responses:
+        '200':
+          description: List of notes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Note'
+
+    post:
+      tags: [Admin Notes]
+      summary: Add internal note
+      description: Add internal note (not visible to customer)
+      operationId: adminAddNote
+      parameters:
+        - $ref: '#/components/parameters/ticketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  maxLength: 10000
+      responses:
+        '201':
+          description: Note added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+
+  # ==================== ARTICLE MANAGEMENT ====================
+  /knowledge-base/articles:
+    get:
+      tags: [Admin Articles]
+      summary: List all articles (admin)
+      description: Returns all articles including drafts
+      operationId: adminListArticles
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ArticleStatus'
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: List of articles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminArticleListResponse'
+
+    post:
+      tags: [Admin Articles]
+      summary: Create article
+      operationId: adminCreateArticle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateArticleRequest'
+      responses:
+        '201':
+          description: Article created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminArticle'
+
+  /knowledge-base/articles/{articleId}:
+    get:
+      tags: [Admin Articles]
+      summary: Get article (admin)
+      operationId: adminGetArticle
+      parameters:
+        - $ref: '#/components/parameters/articleId'
+      responses:
+        '200':
+          description: Article details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminArticle'
+        '404':
+          description: Article not found
+
+    put:
+      tags: [Admin Articles]
+      summary: Update article
+      operationId: adminUpdateArticle
+      parameters:
+        - $ref: '#/components/parameters/articleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateArticleRequest'
+      responses:
+        '200':
+          description: Article updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminArticle'
+
+    delete:
+      tags: [Admin Articles]
+      summary: Delete article
+      operationId: adminDeleteArticle
+      parameters:
+        - $ref: '#/components/parameters/articleId'
+      responses:
+        '204':
+          description: Article deleted
+
+  /knowledge-base/articles/{articleId}/publish:
+    post:
+      tags: [Admin Articles]
+      summary: Publish article
+      operationId: adminPublishArticle
+      parameters:
+        - $ref: '#/components/parameters/articleId'
+      responses:
+        '200':
+          description: Article published
+
+  /knowledge-base/articles/{articleId}/unpublish:
+    post:
+      tags: [Admin Articles]
+      summary: Unpublish article
+      operationId: adminUnpublishArticle
+      parameters:
+        - $ref: '#/components/parameters/articleId'
+      responses:
+        '200':
+          description: Article unpublished
+
+  # ==================== CATEGORY MANAGEMENT ====================
+  /knowledge-base/categories:
+    get:
+      tags: [Admin Categories]
+      summary: List categories (admin)
+      operationId: adminListCategories
+      responses:
+        '200':
+          description: List of categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminCategory'
+
+    post:
+      tags: [Admin Categories]
+      summary: Create category
+      operationId: adminCreateCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCategoryRequest'
+      responses:
+        '201':
+          description: Category created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCategory'
+
+  /knowledge-base/categories/{categoryId}:
+    put:
+      tags: [Admin Categories]
+      summary: Update category
+      operationId: adminUpdateCategory
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCategoryRequest'
+      responses:
+        '200':
+          description: Category updated
+
+    delete:
+      tags: [Admin Categories]
+      summary: Delete category
+      operationId: adminDeleteCategory
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Category deleted
+        '400':
+          description: Category has articles
+
+  /knowledge-base/categories/reorder:
+    post:
+      tags: [Admin Categories]
+      summary: Reorder categories
+      operationId: adminReorderCategories
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [categoryIds]
+              properties:
+                categoryIds:
+                  type: array
+                  items:
+                    type: string
+                  description: Category IDs in desired order
+      responses:
+        '200':
+          description: Categories reordered
+
+  # ==================== ANALYTICS ====================
+  /support/analytics/overview:
+    get:
+      tags: [Support Analytics]
+      summary: Get support overview metrics
+      operationId: getAnalyticsOverview
+      parameters:
+        - name: fromDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Overview metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsOverview'
+
+  /support/analytics/trends:
+    get:
+      tags: [Support Analytics]
+      summary: Get ticket trends
+      operationId: getAnalyticsTrends
+      parameters:
+        - name: fromDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: groupBy
+          in: query
+          schema:
+            type: string
+            enum: [day, week, month]
+            default: day
+      responses:
+        '200':
+          description: Trend data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsTrends'
+
+  /support/analytics/agents:
+    get:
+      tags: [Support Analytics]
+      summary: Get agent performance
+      operationId: getAgentPerformance
+      parameters:
+        - name: fromDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Agent performance metrics
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentPerformance'
+
+  /support/analytics/export:
+    get:
+      tags: [Support Analytics]
+      summary: Export analytics report
+      operationId: exportAnalytics
+      parameters:
+        - name: fromDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [csv, xlsx]
+            default: csv
+      responses:
+        '200':
+          description: Export file
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+
+components:
+  parameters:
+    ticketId:
+      name: ticketId
+      in: path
+      required: true
+      schema:
+        type: string
+
+    articleId:
+      name: articleId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    TicketStatus:
+      type: string
+      enum: [OPEN, IN_PROGRESS, PENDING_CUSTOMER, RESOLVED, CLOSED, MERGED]
+
+    TicketPriority:
+      type: string
+      enum: [LOW, MEDIUM, HIGH, URGENT, CRITICAL]
+
+    TicketCategory:
+      type: string
+      enum:
+        - BILLING_PAYMENTS
+        - TECHNICAL_ISSUE
+        - BUG_REPORT
+        - FEATURE_REQUEST
+        - ACCOUNT_ACCESS
+        - INTEGRATION_HELP
+        - API_DEVELOPER
+        - GENERAL_INQUIRY
+        - PERFORMANCE_ISSUES
+        - SECURITY_CONCERN
+        - DATA_PRIVACY
+        - ONBOARDING_HELP
+        - TRAINING_REQUEST
+        - COMPLIANCE
+        - FEEDBACK
+
+    ArticleStatus:
+      type: string
+      enum: [DRAFT, PUBLISHED, ARCHIVED]
+
+    AdminTicketListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTicketSummary'
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+        totalPages:
+          type: integer
+        statusCounts:
+          type: object
+          additionalProperties:
+            type: integer
+
+    AdminTicketSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        ticketNumber:
+          type: string
+        subject:
+          type: string
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+        category:
+          $ref: '#/components/schemas/TicketCategory'
+        organizationName:
+          type: string
+        submitterName:
+          type: string
+        submitterEmail:
+          type: string
+        assignedAgentName:
+          type: string
+          nullable: true
+        messageCount:
+          type: integer
+        lastActivityAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminTicketDetail:
+      allOf:
+        - $ref: '#/components/schemas/AdminTicketSummary'
+        - type: object
+          properties:
+            description:
+              type: string
+            organization:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                plan:
+                  type: string
+            submitter:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                email:
+                  type: string
+                role:
+                  type: string
+            conversation:
+              type: object
+              nullable: true
+              properties:
+                id:
+                  type: string
+                channelType:
+                  type: string
+            messages:
+              type: array
+              items:
+                $ref: '#/components/schemas/Message'
+            notes:
+              type: array
+              items:
+                $ref: '#/components/schemas/Note'
+            history:
+              type: array
+              items:
+                $ref: '#/components/schemas/HistoryEntry'
+            firstResponseAt:
+              type: string
+              format: date-time
+              nullable: true
+            resolvedAt:
+              type: string
+              format: date-time
+              nullable: true
+
+    AdminUpdateTicketRequest:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+        category:
+          $ref: '#/components/schemas/TicketCategory'
+
+    AdminResponseRequest:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+          maxLength: 50000
+        attachmentIds:
+          type: array
+          items:
+            type: string
+        updateStatus:
+          $ref: '#/components/schemas/TicketStatus'
+          description: Optionally update status with response
+
+    AssignTicketRequest:
+      type: object
+      properties:
+        agentId:
+          type: string
+          nullable: true
+          description: Agent ID or null to unassign
+
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+        content:
+          type: string
+        isFromAgent:
+          type: boolean
+        authorId:
+          type: string
+        authorName:
+          type: string
+        attachments:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              filename:
+                type: string
+              downloadUrl:
+                type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    Note:
+      type: object
+      properties:
+        id:
+          type: string
+        content:
+          type: string
+        authorId:
+          type: string
+        authorName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    HistoryEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        action:
+          type: string
+        actorName:
+          type: string
+        actorType:
+          type: string
+        oldValue:
+          type: object
+        newValue:
+          type: object
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminArticleListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminArticle'
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    AdminArticle:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        slug:
+          type: string
+        content:
+          type: string
+        excerpt:
+          type: string
+        status:
+          $ref: '#/components/schemas/ArticleStatus'
+        categoryId:
+          type: string
+        categoryName:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        viewCount:
+          type: integer
+        helpfulCount:
+          type: integer
+        notHelpfulCount:
+          type: integer
+        authorName:
+          type: string
+        lastEditedByName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    CreateArticleRequest:
+      type: object
+      required: [title, content, categoryId]
+      properties:
+        title:
+          type: string
+          minLength: 5
+          maxLength: 255
+        content:
+          type: string
+          minLength: 50
+        excerpt:
+          type: string
+          maxLength: 500
+        categoryId:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+          maxItems: 10
+        status:
+          $ref: '#/components/schemas/ArticleStatus'
+          default: DRAFT
+
+    UpdateArticleRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 5
+          maxLength: 255
+        content:
+          type: string
+          minLength: 50
+        excerpt:
+          type: string
+          maxLength: 500
+        categoryId:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+          maxItems: 10
+
+    AdminCategory:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+        icon:
+          type: string
+        displayOrder:
+          type: integer
+        articleCount:
+          type: integer
+        publishedArticleCount:
+          type: integer
+        parentId:
+          type: string
+          nullable: true
+
+    CreateCategoryRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 100
+        description:
+          type: string
+        icon:
+          type: string
+        parentId:
+          type: string
+
+    UpdateCategoryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 100
+        description:
+          type: string
+        icon:
+          type: string
+
+    AnalyticsOverview:
+      type: object
+      properties:
+        totalTickets:
+          type: integer
+        openTickets:
+          type: integer
+        resolvedTickets:
+          type: integer
+        averageResponseTime:
+          type: number
+          description: Average first response time in hours
+        averageResolutionTime:
+          type: number
+          description: Average resolution time in hours
+        resolutionRate:
+          type: number
+          description: Percentage of tickets resolved
+        ticketsByCategory:
+          type: object
+          additionalProperties:
+            type: integer
+        ticketsByPriority:
+          type: object
+          additionalProperties:
+            type: integer
+
+    AnalyticsTrends:
+      type: object
+      properties:
+        labels:
+          type: array
+          items:
+            type: string
+          description: Date labels
+        datasets:
+          type: object
+          properties:
+            created:
+              type: array
+              items:
+                type: integer
+            resolved:
+              type: array
+              items:
+                type: integer
+            responseTime:
+              type: array
+              items:
+                type: number
+
+    AgentPerformance:
+      type: object
+      properties:
+        agentId:
+          type: string
+        agentName:
+          type: string
+        ticketsHandled:
+          type: integer
+        ticketsResolved:
+          type: integer
+        averageResponseTime:
+          type: number
+        averageResolutionTime:
+          type: number
+        currentOpenTickets:
+          type: integer

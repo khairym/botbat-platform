@@ -1,0 +1,1283 @@
+openapi: 3.1.0
+info:
+  title: Botbat Ops Billing & Subscriptions API
+  description: |
+    API for managing billing plans, subscriptions, and organization billing configuration.
+    Integrates with Stripe for payment processing.
+  version: 1.0.0
+  contact:
+    name: Botbat Platform Team
+
+servers:
+  - url: /api
+    description: Botbat Ops API
+
+tags:
+  - name: Plans
+    description: Subscription plan management
+  - name: Subscriptions
+    description: Organization subscription management
+  - name: Organizations
+    description: Organization billing configuration
+  - name: Webhooks
+    description: Stripe webhook handlers
+  - name: Sync
+    description: Stripe synchronization operations
+
+paths:
+  # ============================================
+  # PLANS ENDPOINTS
+  # ============================================
+  /plans:
+    get:
+      tags:
+        - Plans
+      summary: List all plans
+      description: |
+        Retrieves all subscription plans. Hidden plans are only visible to ops users.
+        Plans are sorted by display_order ascending.
+      operationId: listPlans
+      parameters:
+        - name: include_hidden
+          in: query
+          description: Include hidden plans (ops users only)
+          schema:
+            type: boolean
+            default: false
+        - name: billing_interval
+          in: query
+          description: Filter by billing interval
+          schema:
+            $ref: '#/components/schemas/BillingInterval'
+      responses:
+        '200':
+          description: List of plans
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Plan'
+                  meta:
+                    $ref: '#/components/schemas/ListMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags:
+        - Plans
+      summary: Create a new plan
+      description: |
+        Creates a new subscription plan. Automatically syncs to Stripe as a Product with Price.
+      operationId: createPlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePlanRequest'
+      responses:
+        '201':
+          description: Plan created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Plan with this name already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /plans/{planId}:
+    get:
+      tags:
+        - Plans
+      summary: Get plan by ID
+      operationId: getPlan
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      responses:
+        '200':
+          description: Plan details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags:
+        - Plans
+      summary: Update a plan
+      description: |
+        Updates plan metadata. Price changes create a new Stripe Price (prices are immutable in Stripe).
+      operationId: updatePlan
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePlanRequest'
+      responses:
+        '200':
+          description: Plan updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags:
+        - Plans
+      summary: Archive a plan
+      description: |
+        Soft-deletes a plan by setting status to 'archived'.
+        Cannot archive plans with active subscriptions.
+      operationId: archivePlan
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      responses:
+        '200':
+          description: Plan archived successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+        '400':
+          description: Cannot archive plan with active subscriptions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /plans/{planId}/visibility:
+    patch:
+      tags:
+        - Plans
+      summary: Toggle plan visibility
+      description: |
+        Sets whether a plan is hidden from public view. Hidden plans can only be
+        assigned by ops users.
+      operationId: updatePlanVisibility
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - is_hidden
+              properties:
+                is_hidden:
+                  type: boolean
+                  description: Whether the plan should be hidden from public view
+      responses:
+        '200':
+          description: Plan visibility updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ============================================
+  # SUBSCRIPTIONS ENDPOINTS
+  # ============================================
+  /subscriptions:
+    get:
+      tags:
+        - Subscriptions
+      summary: List all subscriptions
+      description: |
+        Retrieves subscriptions with optional filtering. Supports pagination.
+      operationId: listSubscriptions
+      parameters:
+        - name: organization_id
+          in: query
+          description: Filter by organization
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          description: Filter by subscription status
+          schema:
+            $ref: '#/components/schemas/SubscriptionStatus'
+        - name: plan_id
+          in: query
+          description: Filter by plan
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+      responses:
+        '200':
+          description: List of subscriptions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Subscription'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags:
+        - Subscriptions
+      summary: Create a subscription
+      description: |
+        Creates a new subscription for an organization. If trial_days is specified,
+        starts a trial period. Creates corresponding Stripe Subscription.
+      operationId: createSubscription
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriptionRequest'
+      responses:
+        '201':
+          description: Subscription created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Organization or Plan not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Organization already has an active subscription
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /subscriptions/{subscriptionId}:
+    get:
+      tags:
+        - Subscriptions
+      summary: Get subscription by ID
+      operationId: getSubscription
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      responses:
+        '200':
+          description: Subscription details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionWithDetails'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /subscriptions/{subscriptionId}/cancel:
+    post:
+      tags:
+        - Subscriptions
+      summary: Cancel a subscription
+      description: |
+        Cancels a subscription. By default, cancellation takes effect at period end.
+        Use immediate=true for immediate cancellation.
+      operationId: cancelSubscription
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                immediate:
+                  type: boolean
+                  default: false
+                  description: Cancel immediately instead of at period end
+                reason:
+                  type: string
+                  maxLength: 500
+                  description: Reason for cancellation (for audit log)
+      responses:
+        '200':
+          description: Subscription cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          description: Subscription is not active
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /subscriptions/{subscriptionId}/change-plan:
+    post:
+      tags:
+        - Subscriptions
+      summary: Change subscription plan
+      description: |
+        Changes the subscription to a different plan. Proration is handled by Stripe.
+        The change takes effect immediately.
+      operationId: changeSubscriptionPlan
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - plan_id
+              properties:
+                plan_id:
+                  type: string
+                  format: uuid
+                  description: ID of the new plan
+                proration_behavior:
+                  type: string
+                  enum:
+                    - create_prorations
+                    - none
+                    - always_invoice
+                  default: create_prorations
+                  description: How to handle proration
+      responses:
+        '200':
+          description: Plan changed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          description: Invalid plan change (e.g., same plan, subscription not active)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /subscriptions/{subscriptionId}/extend-trial:
+    post:
+      tags:
+        - Subscriptions
+      summary: Extend trial period
+      description: |
+        Extends the trial period for a subscription that is currently in trial.
+      operationId: extendTrial
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - trial_end
+              properties:
+                trial_end:
+                  type: string
+                  format: date-time
+                  description: New trial end date (must be in the future)
+      responses:
+        '200':
+          description: Trial extended successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          description: Subscription is not in trial or date is invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ============================================
+  # ORGANIZATION BILLING ENDPOINTS
+  # ============================================
+  /organizations/{organizationId}/billing:
+    get:
+      tags:
+        - Organizations
+      summary: Get organization billing details
+      description: |
+        Retrieves billing information for an organization including current subscription,
+        payment method summary, and billing history.
+      operationId: getOrganizationBilling
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      responses:
+        '200':
+          description: Organization billing details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationBilling'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /organizations/{organizationId}/support-access:
+    patch:
+      tags:
+        - Organizations
+      summary: Update support access level
+      description: |
+        Updates the support access level for an organization.
+        This determines which support features the organization can access.
+      operationId: updateSupportAccess
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - support_access_level
+              properties:
+                support_access_level:
+                  $ref: '#/components/schemas/SupportAccessLevel'
+      responses:
+        '200':
+          description: Support access updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organization_id:
+                    type: string
+                    format: uuid
+                  support_access_level:
+                    $ref: '#/components/schemas/SupportAccessLevel'
+                  updated_at:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ============================================
+  # AUDIT LOG ENDPOINTS
+  # ============================================
+  /billing/audit-logs:
+    get:
+      tags:
+        - Organizations
+      summary: List billing audit logs
+      description: |
+        Retrieves billing audit logs with optional filtering. Logs are immutable
+        and provide a complete audit trail of all billing operations.
+      operationId: listBillingAuditLogs
+      parameters:
+        - name: organization_id
+          in: query
+          description: Filter by organization
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          description: Filter by action type
+          schema:
+            $ref: '#/components/schemas/AuditAction'
+        - name: entity_type
+          in: query
+          description: Filter by entity type
+          schema:
+            type: string
+            enum:
+              - subscription
+              - plan
+              - organization
+        - name: from_date
+          in: query
+          description: Filter logs from this date
+          schema:
+            type: string
+            format: date-time
+        - name: to_date
+          in: query
+          description: Filter logs until this date
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+      responses:
+        '200':
+          description: List of audit logs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BillingAuditLog'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ============================================
+  # SYNC ENDPOINTS
+  # ============================================
+  /sync/stripe/plans:
+    post:
+      tags:
+        - Sync
+      summary: Sync plans with Stripe
+      description: |
+        Performs bidirectional sync of plans with Stripe Products/Prices.
+        Can sync all plans or a specific plan.
+      operationId: syncPlansWithStripe
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plan_id:
+                  type: string
+                  format: uuid
+                  description: Specific plan to sync (omit for full sync)
+                direction:
+                  type: string
+                  enum:
+                    - to_stripe
+                    - from_stripe
+                    - bidirectional
+                  default: bidirectional
+                  description: Sync direction
+      responses:
+        '200':
+          description: Sync completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /sync/stripe/subscriptions:
+    post:
+      tags:
+        - Sync
+      summary: Sync subscriptions with Stripe
+      description: |
+        Reconciles local subscription state with Stripe.
+        Useful for recovering from webhook failures.
+      operationId: syncSubscriptionsWithStripe
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Specific organization to sync (omit for full sync)
+      responses:
+        '200':
+          description: Sync completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ============================================
+  # WEBHOOK ENDPOINTS
+  # ============================================
+  /webhooks/stripe:
+    post:
+      tags:
+        - Webhooks
+      summary: Stripe webhook handler
+      description: |
+        Handles incoming Stripe webhook events. Verifies webhook signature
+        and processes relevant billing events.
+
+        Handled events:
+        - customer.subscription.created
+        - customer.subscription.updated
+        - customer.subscription.deleted
+        - invoice.paid
+        - invoice.payment_failed
+        - product.created
+        - product.updated
+        - price.created
+        - price.updated
+      operationId: handleStripeWebhook
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: true
+          description: Stripe webhook signature for verification
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Stripe Event object (validated via signature)
+      responses:
+        '200':
+          description: Webhook processed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received:
+                    type: boolean
+                    example: true
+        '400':
+          description: Invalid webhook signature or payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  # ============================================
+  # SCHEMAS
+  # ============================================
+  schemas:
+    Plan:
+      type: object
+      required:
+        - id
+        - name
+        - price
+        - billing_interval
+        - status
+        - is_hidden
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 100
+          example: "Professional"
+        description:
+          type: string
+          maxLength: 500
+        price:
+          type: number
+          format: decimal
+          minimum: 0
+          example: 99.00
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          default: "USD"
+          example: "USD"
+        billing_interval:
+          $ref: '#/components/schemas/BillingInterval'
+        features:
+          type: object
+          additionalProperties: true
+          description: JSON object containing plan features/limits
+          example:
+            messages_per_month: 10000
+            channels: ["whatsapp", "sms", "email"]
+            support_level: "priority"
+        status:
+          $ref: '#/components/schemas/PlanStatus'
+        is_hidden:
+          type: boolean
+          description: Hidden plans are only visible to ops users
+          default: false
+        trial_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+          description: Default trial period in days (0 = no trial)
+          default: 0
+        display_order:
+          type: integer
+          description: Sort order for displaying plans
+          default: 0
+        stripe_product_id:
+          type: string
+          description: Corresponding Stripe Product ID
+        stripe_price_id:
+          type: string
+          description: Corresponding Stripe Price ID
+        sync_status:
+          $ref: '#/components/schemas/SyncStatus'
+        last_synced_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreatePlanRequest:
+      type: object
+      required:
+        - name
+        - price
+        - billing_interval
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        price:
+          type: number
+          format: decimal
+          minimum: 0
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          default: "USD"
+        billing_interval:
+          $ref: '#/components/schemas/BillingInterval'
+        features:
+          type: object
+          additionalProperties: true
+        is_hidden:
+          type: boolean
+          default: false
+        trial_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+          default: 0
+        display_order:
+          type: integer
+          default: 0
+
+    UpdatePlanRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        price:
+          type: number
+          format: decimal
+          minimum: 0
+        features:
+          type: object
+          additionalProperties: true
+        status:
+          $ref: '#/components/schemas/PlanStatus'
+        trial_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+        display_order:
+          type: integer
+
+    Subscription:
+      type: object
+      required:
+        - id
+        - organization_id
+        - plan_id
+        - status
+        - current_period_start
+        - current_period_end
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/SubscriptionStatus'
+        current_period_start:
+          type: string
+          format: date-time
+        current_period_end:
+          type: string
+          format: date-time
+        trial_start:
+          type: string
+          format: date-time
+        trial_end:
+          type: string
+          format: date-time
+        canceled_at:
+          type: string
+          format: date-time
+        cancel_at_period_end:
+          type: boolean
+          default: false
+        stripe_subscription_id:
+          type: string
+        stripe_customer_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SubscriptionWithDetails:
+      allOf:
+        - $ref: '#/components/schemas/Subscription'
+        - type: object
+          properties:
+            plan:
+              $ref: '#/components/schemas/Plan'
+            organization:
+              type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                support_access_level:
+                  $ref: '#/components/schemas/SupportAccessLevel'
+
+    CreateSubscriptionRequest:
+      type: object
+      required:
+        - organization_id
+        - plan_id
+      properties:
+        organization_id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        trial_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+          description: Override plan's default trial days
+        payment_method_id:
+          type: string
+          description: Stripe payment method ID (required if no trial)
+
+    OrganizationBilling:
+      type: object
+      properties:
+        organization_id:
+          type: string
+          format: uuid
+        organization_name:
+          type: string
+        support_access_level:
+          $ref: '#/components/schemas/SupportAccessLevel'
+        current_subscription:
+          $ref: '#/components/schemas/SubscriptionWithDetails'
+        stripe_customer_id:
+          type: string
+        payment_method:
+          type: object
+          properties:
+            type:
+              type: string
+              example: "card"
+            last4:
+              type: string
+              example: "4242"
+            brand:
+              type: string
+              example: "visa"
+            exp_month:
+              type: integer
+            exp_year:
+              type: integer
+        billing_email:
+          type: string
+          format: email
+
+    BillingAuditLog:
+      type: object
+      required:
+        - id
+        - action
+        - entity_type
+        - entity_id
+        - performed_by
+        - performed_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        entity_type:
+          type: string
+          enum:
+            - subscription
+            - plan
+            - organization
+        entity_id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        changes:
+          type: object
+          description: JSON diff of changes made
+          properties:
+            before:
+              type: object
+            after:
+              type: object
+        performed_by:
+          type: string
+          description: User ID or 'system' for automated actions
+        performed_at:
+          type: string
+          format: date-time
+        ip_address:
+          type: string
+        user_agent:
+          type: string
+
+    SyncResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+        synced_count:
+          type: integer
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              entity_id:
+                type: string
+              error:
+                type: string
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+
+    # Enums
+    BillingInterval:
+      type: string
+      enum:
+        - monthly
+        - yearly
+
+    PlanStatus:
+      type: string
+      enum:
+        - active
+        - archived
+
+    SubscriptionStatus:
+      type: string
+      enum:
+        - trialing
+        - active
+        - past_due
+        - canceled
+        - unpaid
+
+    SupportAccessLevel:
+      type: string
+      enum:
+        - basic
+        - priority
+        - enterprise
+
+    SyncStatus:
+      type: string
+      enum:
+        - synced
+        - pending
+        - error
+
+    AuditAction:
+      type: string
+      enum:
+        - subscription.created
+        - subscription.updated
+        - subscription.canceled
+        - subscription.plan_changed
+        - subscription.trial_extended
+        - plan.created
+        - plan.updated
+        - plan.archived
+        - plan.visibility_changed
+        - organization.support_access_changed
+        - sync.completed
+        - sync.failed
+
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code
+          example: "SUBSCRIPTION_NOT_FOUND"
+        message:
+          type: string
+          description: Human-readable error message
+          example: "Subscription not found"
+        details:
+          type: object
+          description: Additional error details
+
+    ListMeta:
+      type: object
+      properties:
+        total:
+          type: integer
+          description: Total number of items
+
+    PaginatedMeta:
+      type: object
+      properties:
+        total:
+          type: integer
+          description: Total number of items
+        page_size:
+          type: integer
+        next_cursor:
+          type: string
+          description: Cursor for next page (null if no more pages)
+        has_more:
+          type: boolean
+
+  # ============================================
+  # PARAMETERS
+  # ============================================
+  parameters:
+    PlanId:
+      name: planId
+      in: path
+      required: true
+      description: Plan UUID
+      schema:
+        type: string
+        format: uuid
+
+    SubscriptionId:
+      name: subscriptionId
+      in: path
+      required: true
+      description: Subscription UUID
+      schema:
+        type: string
+        format: uuid
+
+    OrganizationId:
+      name: organizationId
+      in: path
+      required: true
+      description: Organization UUID
+      schema:
+        type: string
+        format: uuid
+
+    PageSize:
+      name: page_size
+      in: query
+      description: Number of items per page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+    PageCursor:
+      name: cursor
+      in: query
+      description: Pagination cursor from previous response
+      schema:
+        type: string
+
+  # ============================================
+  # RESPONSES
+  # ============================================
+  responses:
+    BadRequest:
+      description: Invalid request parameters
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: "VALIDATION_ERROR"
+            message: "Invalid request parameters"
+            details:
+              field: "price"
+              error: "must be a positive number"
+
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: "UNAUTHORIZED"
+            message: "Authentication required"
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: "NOT_FOUND"
+            message: "Resource not found"
+
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: "INTERNAL_ERROR"
+            message: "An unexpected error occurred"
+
+  # ============================================
+  # SECURITY
+  # ============================================
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak JWT token
+
+security:
+  - BearerAuth: []

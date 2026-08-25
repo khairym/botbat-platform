@@ -1,0 +1,335 @@
+openapi: 3.0.3
+info:
+  title: Botbat Knowledge Base API
+  description: API endpoints for help articles and knowledge base
+  version: 1.0.0
+
+servers:
+  - url: /api/v1
+    description: API v1
+
+tags:
+  - name: Help Articles
+    description: Public article endpoints for customers
+  - name: Help Categories
+    description: Article category management
+
+paths:
+  /help/articles:
+    get:
+      tags: [Help Articles]
+      summary: List published articles
+      description: Returns published help articles. Available to all authenticated users.
+      operationId: listArticles
+      parameters:
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+        - name: tags
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 50
+      responses:
+        '200':
+          description: List of articles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleListResponse'
+
+  /help/articles/search:
+    get:
+      tags: [Help Articles]
+      summary: Search articles
+      description: Full-text search across published articles
+      operationId: searchArticles
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 2
+          description: Search query
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+            maximum: 50
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleSearchResponse'
+
+  /help/articles/{articleId}:
+    get:
+      tags: [Help Articles]
+      summary: Get article details
+      description: Returns full article content. Increments view count.
+      operationId: getArticle
+      parameters:
+        - $ref: '#/components/parameters/articleId'
+      responses:
+        '200':
+          description: Article details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        '404':
+          description: Article not found or not published
+
+  /help/articles/{articleId}/feedback:
+    post:
+      tags: [Help Articles]
+      summary: Submit article feedback
+      description: Submit helpful/not helpful feedback for an article
+      operationId: submitArticleFeedback
+      parameters:
+        - $ref: '#/components/parameters/articleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArticleFeedbackRequest'
+      responses:
+        '200':
+          description: Feedback recorded
+        '400':
+          description: Invalid feedback
+
+  /help/categories:
+    get:
+      tags: [Help Categories]
+      summary: List categories
+      description: Returns all help categories with article counts
+      operationId: listCategories
+      responses:
+        '200':
+          description: List of categories
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryListResponse'
+
+  /help/categories/{categoryId}:
+    get:
+      tags: [Help Categories]
+      summary: Get category with articles
+      description: Returns category details with its published articles
+      operationId: getCategory
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Category with articles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryWithArticles'
+        '404':
+          description: Category not found
+
+  /help/popular:
+    get:
+      tags: [Help Articles]
+      summary: Get popular articles
+      description: Returns most viewed articles
+      operationId: getPopularArticles
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 5
+            maximum: 20
+      responses:
+        '200':
+          description: Popular articles
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ArticleSummary'
+
+components:
+  parameters:
+    articleId:
+      name: articleId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Article ID or slug
+
+  schemas:
+    ArticleStatus:
+      type: string
+      enum: [DRAFT, PUBLISHED, ARCHIVED]
+
+    ArticleSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        slug:
+          type: string
+        excerpt:
+          type: string
+        categoryId:
+          type: string
+        categoryName:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        viewCount:
+          type: integer
+        helpfulCount:
+          type: integer
+        publishedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ArticleDetail:
+      allOf:
+        - $ref: '#/components/schemas/ArticleSummary'
+        - type: object
+          properties:
+            content:
+              type: string
+              description: Full article content (HTML)
+            relatedArticles:
+              type: array
+              items:
+                $ref: '#/components/schemas/ArticleSummary'
+              maxItems: 5
+
+    ArticleListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArticleSummary'
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+        totalPages:
+          type: integer
+
+    ArticleSearchResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/ArticleSummary'
+              - type: object
+                properties:
+                  relevanceScore:
+                    type: number
+                    description: Search relevance score
+                  highlights:
+                    type: object
+                    description: Matched text highlights
+                    properties:
+                      title:
+                        type: string
+                      content:
+                        type: string
+        total:
+          type: integer
+        query:
+          type: string
+
+    ArticleFeedbackRequest:
+      type: object
+      required: [isHelpful]
+      properties:
+        isHelpful:
+          type: boolean
+        comment:
+          type: string
+          maxLength: 1000
+
+    Category:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+        icon:
+          type: string
+        displayOrder:
+          type: integer
+        articleCount:
+          type: integer
+        parentId:
+          type: string
+          nullable: true
+
+    CategoryListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+
+    CategoryWithArticles:
+      allOf:
+        - $ref: '#/components/schemas/Category'
+        - type: object
+          properties:
+            articles:
+              type: array
+              items:
+                $ref: '#/components/schemas/ArticleSummary'
+            children:
+              type: array
+              items:
+                $ref: '#/components/schemas/Category'

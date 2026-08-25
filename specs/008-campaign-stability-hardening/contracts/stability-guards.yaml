@@ -1,0 +1,202 @@
+# Stability Guards Contract
+# Defines the behavioral contracts that stability hardening must enforce.
+# No new API endpoints are introduced — these are validation contracts
+# layered onto existing endpoints.
+
+# =============================================================================
+# STATUS TRANSITION VALIDATION (FR-001)
+# Applied to: POST /campaigns/:id/start, /pause, /resume, /stop
+# =============================================================================
+
+status_transitions:
+  description: >
+    Backend lifecycle methods MUST validate status transitions before executing.
+    Frontend MUST mirror this validation to prevent unnecessary API calls.
+
+  transition_matrix:
+    DRAFT: [ACTIVE, STOPPED]
+    ACTIVE: [PAUSED, COMPLETED, STOPPED]
+    PAUSED: [ACTIVE, COMPLETED, STOPPED]
+    COMPLETED: [ARCHIVED]
+    ARCHIVED: []
+    FAILED: [DRAFT, ARCHIVED]
+    STOPPED: [DRAFT, ARCHIVED]
+
+  terminal_states: [COMPLETED, ARCHIVED, FAILED, STOPPED]
+
+  error_response:
+    status_code: 409
+    body:
+      error: "InvalidStatusTransition"
+      message: "Cannot transition from {currentStatus} to {targetStatus}"
+      currentStatus: string
+      targetStatus: string
+
+# =============================================================================
+# OPTIMISTIC LOCKING (FR-001, FR-002)
+# Applied to: PUT /campaigns/:id, POST /campaigns/:id/start|pause|resume|stop
+# =============================================================================
+
+optimistic_locking:
+  description: >
+    Every campaign update MUST include the current version number.
+    If the version has changed since the client last fetched, the update is rejected.
+
+  request_header:
+    If-Match: "{version}"
+
+  success_response:
+    header:
+      ETag: "{new_version}"
+
+  conflict_response:
+    status_code: 409
+    body:
+      error: "ConcurrentUpdateConflict"
+      message: "Campaign was modified by another request. Please refresh and retry."
+      currentVersion: integer
+
+  client_behavior:
+    on_conflict:
+      - Invalidate cached campaign data
+      - Refetch current state from server
+      - Roll back any optimistic UI updates
+      - Display user-friendly conflict message
+
+# =============================================================================
+# DOUBLE-CLICK PREVENTION (FR-002)
+# Applied to: All mutation buttons (Start, Pause, Resume, Stop, Save)
+# =============================================================================
+
+double_click_prevention:
+  description: >
+    Frontend buttons MUST disable on first click and re-enable only after
+    server response or a 10-second timeout.
+
+  behavior:
+    on_click:
+      - Disable button immediately
+      - Show loading indicator
+      - Send mutation request
+    on_success:
+      - Re-enable button
+      - Update UI with response data
+    on_error:
+      - Re-enable button
+      - Roll back optimistic update
+      - Display error message
+    on_timeout:
+      - Re-enable button after 10 seconds
+      - Display "Request timed out" message
+      - Suggest manual refresh
+
+# =============================================================================
+# DRAFT UPDATE SAFETY (FR-003, FR-004, FR-005)
+# Applied to: PUT /campaigns/:id (when status = DRAFT)
+# =============================================================================
+
+draft_update_safety:
+  description: >
+    When updating a campaign in DRAFT status, the system MUST preserve
+    the DRAFT status, not create scheduling jobs, and not invalidate recipients.
+
+  backend_guards:
+    - "status field MUST be set to currentCampaign.status if not explicitly provided in update payload"
+    - "BullMQ job creation MUST be skipped when campaign status is DRAFT"
+    - "Recipient list (campaignContact records) MUST NOT be deleted or reset during non-audience updates"
+
+  validation:
+    update_payload:
+      status: "If present, MUST equal 'DRAFT' when current status is DRAFT (unless intentionally transitioning)"
+
+# =============================================================================
+# COUNTDOWN TIMER CONTRACT (FR-006, FR-007, FR-008)
+# Data source: GET /campaigns/:id → scheduledAt field
+# =============================================================================
+
+countdown_timer:
+  description: >
+    Timer displays remaining time until campaign fires.
+    Derived exclusively from backend scheduledAt (UTC).
+
+  calculation: "remaining_ms = max(0, Date.parse(scheduledAt) - Date.now())"
+
+  display_rules:
+    - remaining_ms > 0: Show formatted countdown (e.g., "2h 15m 30s")
+    - remaining_ms <= 0: Show "Starting soon" or "0:00"
+    - scheduledAt is null: Show "Schedule not set"
+    - scheduledAt is invalid date: Show "Schedule not set"
+
+  timezone_handling: >
+    scheduledAt is always UTC. The countdown computes the difference between
+    UTC scheduled time and UTC current time. The viewer's local timezone
+    is irrelevant to the countdown value.
+
+# =============================================================================
+# POLLING CONTRACTS (FR-015, FR-016)
+# Applied to: useCampaignProgress, useCampaignStats, distribution polling
+# =============================================================================
+
+polling_contracts:
+  description: >
+    Polling MUST be conditional based on campaign status.
+    No new polling loops or intervals are introduced.
+
+  existing_intervals:
+    progress: 5000ms
+    stats: 30000ms
+    distribution: 30000ms
+    export_status: 2000ms
+    file_processing: 2000ms
+
+  conditional_rules:
+    terminal_states:
+      - "refetchInterval: false (disabled)"
+      - "SSE connection: closed"
+      - "Distribution polling: disabled"
+    active_states:
+      - "refetchInterval: use existing interval"
+      - "SSE connection: active"
+
+  safety_limits:
+    export_polling_max_attempts: 30
+    file_processing_max_attempts: 30
+    max_polling_duration_ms: 60000
+
+# =============================================================================
+# DATA CONSISTENCY CONTRACTS (FR-009, FR-010, FR-011)
+# Applied to: Overview tab rendering
+# =============================================================================
+
+data_consistency:
+  progress_invariants:
+    - "sent + failed <= totalContacts"
+    - "deliveredMessages <= sentMessages"
+    - "All counts >= 0"
+    - "Progress % = totalContacts == 0 ? 0 : (sent + failed) / totalContacts * 100"
+
+  timeline_reconciliation:
+    - "sum(timeline_bucket_values) == aggregate_counter for each metric"
+
+  violation_handling:
+    - "Display raw values (do not crash)"
+    - "Log warning to console for debugging"
+    - "Do not attempt to 'fix' data client-side"
+
+# =============================================================================
+# CONFLICT RECOVERY (FR-017)
+# Applied to: All status transition mutations
+# =============================================================================
+
+conflict_recovery:
+  description: >
+    When a 409 conflict is received, the frontend MUST recover gracefully.
+
+  steps:
+    1: "Roll back optimistic UI update to pre-mutation state"
+    2: "Invalidate TanStack Query cache for the affected campaign"
+    3: "Refetch campaign data from server"
+    4: "Display toast/notification explaining the conflict"
+    5: "Re-enable action buttons"
+
+  user_message: "This campaign was updated by another user. The page has been refreshed with the latest data."

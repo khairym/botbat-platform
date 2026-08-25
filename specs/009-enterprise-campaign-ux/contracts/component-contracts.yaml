@@ -1,0 +1,171 @@
+# Component Contracts: Enterprise Campaign UX
+# Feature: 009-enterprise-campaign-ux
+# Date: 2026-02-06
+#
+# This feature is frontend-only. No new API endpoints are needed.
+# All data is already available from existing endpoints.
+# This file defines the component interface contracts.
+
+components:
+
+  # --- New Components ---
+
+  CircularProgress:
+    path: botbat-console/src/components/campaigns/CircularProgress.tsx
+    type: presentational
+    description: ApexCharts radialBar wrapper for percentage display
+    props:
+      value:
+        type: number
+        required: true
+        description: Percentage value (0-100)
+      label:
+        type: string
+        required: true
+        description: Metric label (e.g., "Delivery Rate")
+      size:
+        type: "'sm' | 'md' | 'lg'"
+        required: false
+        default: "'md'"
+        description: Ring size (sm=120px, md=160px, lg=200px)
+      color:
+        type: string
+        required: false
+        default: auto
+        description: Ring color. Auto = green >=70, amber 30-69, red <30
+      locale:
+        type: string
+        required: false
+        default: "'en'"
+        description: Locale for RTL support
+    renders: ApexCharts radialBar with center percentage label
+    empty_state: Shows 0% with gray ring
+
+  CountdownTimer:
+    path: botbat-console/src/components/campaigns/CountdownTimer.tsx
+    type: stateful
+    description: Circular countdown timer for scheduled campaigns
+    props:
+      scheduledAt:
+        type: string (ISO 8601 UTC)
+        required: true
+        description: The scheduled launch time in UTC
+      timezone:
+        type: string (IANA)
+        required: true
+        description: Campaign's configured timezone for display
+      size:
+        type: "'sm' | 'md' | 'lg'"
+        required: false
+        default: "'md'"
+      locale:
+        type: string
+        required: false
+        default: "'en'"
+    behavior:
+      - Updates every 1 second via setInterval
+      - Cleans up interval on unmount
+      - Shows "Starting soon..." when remaining <= 0
+      - Displays scheduled time in campaign timezone below the ring
+    renders: ApexCharts radialBar (time elapsed %) + HH:MM:SS center text
+
+  LaunchModeSelector:
+    path: botbat-console/src/pages/campaigns/create.tsx (inline)
+    type: form-section
+    description: Three-option radio card group for campaign launch mode
+    options:
+      - id: draft
+        label: Save as Draft
+        description: Save for later review and editing
+        icon: FileEdit
+        fields_shown: none (date/time optional)
+      - id: fire_now
+        label: Fire Now
+        description: Launch campaign immediately
+        icon: Zap
+        fields_shown: confirmation dialog on submit
+      - id: scheduled
+        label: Schedule Campaign
+        description: Set a specific launch date and time
+        icon: Calendar
+        fields_shown: date picker, time picker, timezone selector (required)
+    state: Replaces current publishImmediately boolean with launchMode enum
+
+  ScheduleDialog:
+    path: botbat-console/src/components/campaigns/ScheduleDialog.tsx
+    type: modal
+    description: Dialog for scheduling a draft campaign from details page
+    props:
+      campaignId:
+        type: string
+        required: true
+      onScheduled:
+        type: "(schedule: { startDate: string, timezone: string }) => void"
+        required: true
+      onClose:
+        type: "() => void"
+        required: true
+    renders: Modal with date picker, time picker, timezone selector, confirm button
+
+  DeliveryDetailsTab:
+    path: botbat-console/src/components/campaigns/DeliveryDetailsTab.tsx
+    type: presentational
+    description: Delivery Details tab content showing campaign configuration
+    props:
+      campaign:
+        type: CampaignDetails
+        required: true
+      distribution:
+        type: DistributionScheduleDto | null
+        required: false
+    sections:
+      - Channel Configuration (channel name, type, icon)
+      - Template Details (name, type, preview)
+      - Schedule (type, start date/time, timezone)
+      - Audience (source, segment/file name, contact count)
+      - Variable Mappings (table of mappings per channel)
+      - Distribution Schedule (daily allocation table, if applicable)
+
+  # --- Modified Components ---
+
+  CampaignDetailPage:
+    path: botbat-console/src/pages/campaigns/[id].tsx
+    modifications:
+      - Add "Delivery Details" tab between Overview and Recipients
+      - Replace linear KPI cards with circular progress indicators for rates
+      - Add CountdownTimer when campaign is scheduled (DRAFT + scheduledAt)
+      - Add "Fire Now" and "Schedule" action buttons for DRAFT campaigns
+      - Move campaign config info from Overview to DeliveryDetailsTab
+    tab_order:
+      - Overview (circular progress, funnel, timeline, KPIs)
+      - Delivery Details (channel, template, schedule, audience, mappings)
+      - Recipients List (contacts table with pagination/filters)
+
+  EngagementTimelineChart:
+    path: botbat-console/src/components/campaigns/EngagementTimelineChart.tsx
+    modifications:
+      - Fix data mapping from stats.timeline to ApexCharts series
+      - Ensure timestamp → category conversion uses proper date formatting
+      - Add empty state for when timeline array is empty or undefined
+      - Verify channel-specific series selection works correctly
+
+  CampaignCreatePage:
+    path: botbat-console/src/pages/campaigns/create.tsx
+    modifications:
+      - Replace step 4 schedule UI with LaunchModeSelector
+      - Add launchMode state ('draft' | 'fire_now' | 'scheduled')
+      - Conditionally show/require date/time/timezone based on mode
+      - Update submit handler to use launchMode instead of publishImmediately
+      - Add confirmation dialog for "Fire Now" mode
+      - Update submit button label based on selected mode
+
+# --- Existing API Endpoints Used (No Changes) ---
+
+api_endpoints_consumed:
+  - GET /campaigns/:id         # Campaign details
+  - GET /campaigns/:id/stats   # Campaign stats (delivery, engagement, errors, timeline)
+  - GET /campaigns/:id/distribution  # Distribution schedule
+  - POST /campaigns            # Create campaign
+  - PUT /campaigns/:id         # Update campaign
+  - POST /campaigns/:id/start  # Start draft campaign (Fire Now)
+  - SSE /campaigns/:id/events  # Real-time stats updates

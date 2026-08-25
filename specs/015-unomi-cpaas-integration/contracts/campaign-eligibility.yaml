@@ -1,0 +1,147 @@
+# Campaign Eligibility API Contracts
+# Compound segment targeting and audience resolution
+
+# ============================================================
+# NestJS Service: CampaignEligibilityService
+# Module: botbat-apis/src/modules/campaign/service/
+# ============================================================
+
+service:
+  name: CampaignEligibilityService
+  module: campaign
+  location: botbat-apis/src/modules/campaign/service/
+
+  methods:
+    resolveAudience:
+      description: "Resolve campaign audience with compound segment eligibility, identity resolution, and consent filtering"
+      input:
+        campaignId:
+          type: string
+        eligibility:
+          type: CampaignEligibility
+        channel:
+          type: string
+          enum: [whatsapp, email, sms]
+        purpose:
+          type: string
+          default: marketing
+        organizationId:
+          type: string
+      output:
+        type: AudienceResolutionResult
+      behavior:
+        - "1. Get profiles matching compound segment conditions from Unomi"
+        - "2. Run identity resolution to link to CPaaS contacts"
+        - "3. Filter by consent (channel + purpose)"
+        - "4. Apply frequency capping (lastContactedAt check)"
+        - "5. Return eligible contacts with profile IDs"
+
+    buildCompoundCondition:
+      description: "Build Unomi boolean condition from compound segment eligibility"
+      input:
+        eligibility:
+          type: CampaignEligibility
+        organizationId:
+          type: string
+      output:
+        type: UnomiCondition
+      behavior:
+        - "Convert segment IDs to Unomi segment conditions"
+        - "Combine with AND/OR operator"
+        - "Add scope filter"
+
+# ============================================================
+# Data Types
+# ============================================================
+
+types:
+  CampaignEligibility:
+    description: "Compound eligibility rules for campaign targeting"
+    properties:
+      operator:
+        type: string
+        required: true
+        enum: [and, or]
+        description: "How to combine segment conditions"
+      segments:
+        type: array
+        required: true
+        items:
+          type: string
+          description: "Unomi segment ID"
+        minItems: 1
+      frequencyCap:
+        type: object
+        description: "Optional frequency capping"
+        properties:
+          minHoursSinceLastContact:
+            type: number
+            description: "Minimum hours since lastContactedAt"
+            default: 24
+
+  AudienceResolutionResult:
+    properties:
+      eligible:
+        type: array
+        items:
+          type: ResolvedContact
+        description: "Contacts eligible for the campaign"
+      excluded:
+        type: array
+        items:
+          type: ExcludedContact
+        description: "Contacts excluded with reasons"
+      stats:
+        type: AudienceStats
+
+  ExcludedContact:
+    properties:
+      contactId: { type: string }
+      profileId: { type: string }
+      reason:
+        type: string
+        enum:
+          - consent_denied
+          - consent_revoked
+          - default_policy_opt_out
+          - frequency_cap
+          - segment_not_matched
+      details: { type: string }
+
+  AudienceStats:
+    properties:
+      totalProfiles: { type: number, description: "Total profiles matching segments" }
+      totalEligible: { type: number, description: "After consent + frequency filtering" }
+      excludedByConsent: { type: number }
+      excludedByFrequencyCap: { type: number }
+      excludedBySegment: { type: number }
+      newProfilesCreated: { type: number }
+
+# ============================================================
+# Campaign DTO Extension
+# ============================================================
+
+campaign_dto_extension:
+  description: "Extension to existing CreateCampaignDto for compound eligibility"
+
+  current_field:
+    name: targetAudience
+    type: TargetAudienceDto
+    properties:
+      source: { type: string, enum: [CDP_SEGMENT, FILE_UPLOAD] }
+      cdpSegmentId: { type: string, description: "Single segment ID" }
+
+  extended_field:
+    name: targetAudience
+    type: TargetAudienceDto
+    properties:
+      source: { type: string, enum: [CDP_SEGMENT, CDP_COMPOUND, FILE_UPLOAD] }
+      cdpSegmentId: { type: string, description: "Single segment ID (backward compatible)" }
+      compoundEligibility:
+        type: CampaignEligibility
+        description: "Compound segment rules (when source=CDP_COMPOUND)"
+      consentPurpose:
+        type: string
+        enum: [marketing, transactional, support]
+        default: marketing
+        description: "Consent purpose to check"

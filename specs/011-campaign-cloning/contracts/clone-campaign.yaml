@@ -1,0 +1,143 @@
+openapi: 3.0.3
+info:
+  title: Campaign Cloning API
+  version: 1.0.0
+  description: Endpoint for cloning an existing campaign
+
+paths:
+  /campaigns/{id}/clone:
+    post:
+      summary: Clone an existing campaign
+      description: |
+        Creates a new campaign in DRAFT status by copying configuration from the
+        source campaign. The source campaign is not modified.
+
+        Copies: name (with suffix), description, templateId, workflowId, channels,
+        channelMappings, targetAudience (source type + reference).
+
+        Does NOT copy: schedule, progress, delivery stats, status.
+
+        Validates that referenced template, workflow, and channels still exist.
+        Invalid references are cleared with warnings returned in the response.
+      operationId: cloneCampaign
+      tags:
+        - Campaigns
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the source campaign to clone
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Campaign cloned successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - campaign
+                  - sourceId
+                properties:
+                  campaign:
+                    $ref: "#/components/schemas/Campaign"
+                  sourceId:
+                    type: string
+                    format: uuid
+                    description: ID of the source campaign
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+                    description: Resource validation warnings (missing template, deactivated channels, etc.)
+              example:
+                campaign:
+                  id: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+                  name: "Summer Sale 2026 (Copy)"
+                  status: "DRAFT"
+                sourceId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                warnings:
+                  - "Channel 'Telegram Bot' has been deactivated and was removed from the clone."
+        "404":
+          description: Source campaign not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Server error during clone
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+components:
+  schemas:
+    Campaign:
+      type: object
+      description: Standard Campaign entity (see campaigns.service.ts for full schema)
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [DRAFT, SCHEDULED, ACTIVE, PAUSED, COMPLETED, FAILED, STOPPED]
+        templateId:
+          type: string
+        workflowId:
+          type: string
+        channels:
+          type: array
+          items:
+            type: string
+        channelMappings:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChannelMapping"
+        targetAudience:
+          type: object
+          properties:
+            source:
+              type: string
+              enum: [CDP, FILE_UPLOAD]
+            cdpSegmentId:
+              type: string
+            uploadKey:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ChannelMapping:
+      type: object
+      properties:
+        channel:
+          type: string
+        variableMappings:
+          type: object
+          additionalProperties:
+            type: string
+        additionalColumns:
+          type: array
+          items:
+            type: string
+        isActive:
+          type: boolean
+
+    Error:
+      type: object
+      properties:
+        message:
+          type: string
+        statusCode:
+          type: integer

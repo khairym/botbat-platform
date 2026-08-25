@@ -1,0 +1,152 @@
+# Scoring API Contracts
+# Management interface for Unomi scoring rules
+
+# ============================================================
+# NestJS Service: ScoringService
+# Module: botbat-apis/src/modules/cdp/cdp-scoring/
+# ============================================================
+
+service:
+  name: ScoringService
+  module: cdp-scoring
+  location: botbat-apis/src/modules/cdp/cdp-scoring/
+
+  methods:
+    createScoringRule:
+      description: "Create a scoring rule in Unomi"
+      input:
+        dto:
+          type: CreateScoringRuleDto
+        organizationId:
+          type: string
+      output:
+        type: ScoringRule
+      behavior:
+        - "Build Unomi rule with incrementScoresAction"
+        - "POST to /cxs/rules"
+        - "Tag rule with 'scoring' for identification"
+
+    listScoringRules:
+      description: "List all scoring rules for an organization"
+      input:
+        organizationId:
+          type: string
+        scoreName:
+          type: string
+          description: "Filter by score name (optional)"
+      output:
+        type: array
+        items: { type: ScoringRule }
+      behavior:
+        - "POST to /cxs/rules/query/detailed"
+        - "Filter by scope and 'scoring' tag"
+
+    deleteScoringRule:
+      description: "Delete a scoring rule"
+      input:
+        ruleId:
+          type: string
+        organizationId:
+          type: string
+      output:
+        type: void
+      behavior:
+        - "DELETE /cxs/rules/{ruleId}"
+
+    getProfileScores:
+      description: "Get all scores for a profile"
+      input:
+        profileId:
+          type: string
+        organizationId:
+          type: string
+      output:
+        type: object
+        description: "Record<string, number>"
+      behavior:
+        - "GET /cxs/profiles/{profileId}"
+        - "Return profile.scores object"
+
+# ============================================================
+# REST API Endpoints
+# ============================================================
+
+endpoints:
+  - method: POST
+    path: /api/v1/scoring/rules
+    description: "Create a scoring rule"
+    headers:
+      x-organization-id: { type: string, required: true }
+    request:
+      body:
+        type: CreateScoringRuleDto
+    response:
+      201:
+        type: ScoringRule
+
+  - method: GET
+    path: /api/v1/scoring/rules
+    description: "List scoring rules"
+    headers:
+      x-organization-id: { type: string, required: true }
+    query:
+      scoreName: { type: string, required: false }
+    response:
+      200:
+        type: array
+        items: { type: ScoringRule }
+
+  - method: DELETE
+    path: /api/v1/scoring/rules/:ruleId
+    description: "Delete a scoring rule"
+    headers:
+      x-organization-id: { type: string, required: true }
+    response:
+      204: {}
+
+  - method: GET
+    path: /api/v1/profiles/:profileId/scores
+    description: "Get profile scores"
+    headers:
+      x-organization-id: { type: string, required: true }
+    response:
+      200:
+        type: object
+        description: "Record<string, number>"
+
+# ============================================================
+# Data Types
+# ============================================================
+
+types:
+  CreateScoringRuleDto:
+    properties:
+      scoreName:
+        type: string
+        required: true
+        description: "Name of the score to increment (e.g., 'lead', 'supportPriority')"
+      name:
+        type: string
+        required: true
+        description: "Human-readable rule name"
+      description:
+        type: string
+      condition:
+        type: object
+        required: true
+        description: "Unomi condition (event type, profile property, etc.)"
+      scoreValue:
+        type: number
+        required: true
+        description: "Points to add when condition matches"
+
+  ScoringRule:
+    properties:
+      id: { type: string }
+      name: { type: string }
+      description: { type: string }
+      scoreName: { type: string }
+      scoreValue: { type: number }
+      condition: { type: object, description: "Unomi condition" }
+      scope: { type: string }
+      tags: { type: array, items: { type: string } }
